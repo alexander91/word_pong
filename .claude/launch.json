@@ -1,0 +1,29 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "emulator",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "emulator"],
+      "env": { "EMU_NO_OPEN": "1" },
+      "port": 4106,
+      "autoPort": false
+    },
+    {
+      "name": "emulator-guest",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "emulator"],
+      "env": { "EMU_NO_OPEN": "1", "EMU_PLAYERS": "el,ru", "EMU_GUEST_SEATS": "2" },
+      "port": 4106,
+      "autoPort": false
+    },
+    {
+      "name": "emulator-two-guests",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "emulator"],
+      "env": { "EMU_NO_OPEN": "1", "EMU_PLAYERS": "el,ru", "EMU_GUEST_SEATS": "1,2", "EMU_GUEST_CARDS": "2" },
+      "port": 4106,
+      "autoPort": false
+    }
+  ]
+}

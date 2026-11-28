@@ -1,0 +1,551 @@
+/* Word Pong — a table-tennis table seen from above: your end at the bottom, theirs at the top. */
+
+:root {
+  --bg: #eceff2;
+  --panel: #ffffff;
+  --ink: #1d2733;
+  --muted: #5d6976;
+  --line: rgba(29, 39, 51, 0.14);
+  /* The table stays tournament blue in both themes. */
+  --table: #2a69ab;
+  --table-line: #ffffff;
+  --net: #1d2733;
+  --ball: #fffdf8;
+  --ball-ink: #1d2733;
+  --rubber-red: #c8343c;
+  --rubber-black: #262a31;
+  --good: #1e7f47;
+  --bad: #c03a3a;
+  --body: system-ui, -apple-system, 'Segoe UI', 'Noto Sans', 'Noto Sans Armenian', sans-serif;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14181d;
+    --panel: #1e242b;
+    --ink: #e6eaee;
+    --muted: #98a3ae;
+    --line: rgba(230, 234, 238, 0.14);
+    --rubber-black: #0f1114;
+    --good: #5cbf86;
+    --bad: #e27070;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root { height: 100%; margin: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--body);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+
+button { font: inherit; color: inherit; }
+
+/* ── splash ─────────────────────────────────────────────────────────────── */
+
+.splash {
+  height: 100%;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  padding: 16px;
+}
+
+.logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  font-size: clamp(30px, 8vw, 44px);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.logo-ball {
+  width: 0.6em;
+  height: 0.6em;
+  border-radius: 50%;
+  background: var(--ball);
+  box-shadow: inset 0 0 0 1px var(--line), 0 2px 4px rgba(29, 39, 51, 0.2);
+}
+
+.splash-subtitle { color: var(--muted); margin: 10px 0 0; max-width: 34ch; justify-self: center; }
+.splash-actions { margin-top: 18px; }
+
+/* ── layout ─────────────────────────────────────────────────────────────── */
+
+.game {
+  position: relative;
+  height: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 12px 16px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Decoration only: a little potato perched on the scoreboard's top-left corner. */
+.potato {
+  position: absolute;
+  top: 1px;
+  left: 3px;
+  width: 30px;
+  height: auto;
+  transform: rotate(-14deg);
+  filter: drop-shadow(0 2px 2px rgba(29, 39, 51, 0.25));
+  pointer-events: none;
+  z-index: 1;
+}
+
+.arena {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ── scoreboard ─────────────────────────────────────────────────────────── */
+
+.scoreboard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.score-side { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.score-side.is-opponent { justify-content: flex-end; }
+
+.score-name {
+  font-weight: 600;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.score-away { color: var(--bad); font-weight: 500; font-size: 12px; }
+
+/* A flip-card digit: red rubber for you, black for them. */
+.score-value {
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-width: 36px;
+  height: 38px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--rubber-red);
+  color: #fff;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-side.is-opponent .score-value,
+.score-value.is-opponent { background: var(--rubber-black); }
+
+.score-mid {
+  display: grid;
+  justify-items: center;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sound-toggle {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.sound-toggle:hover { background: var(--bg); color: var(--ink); }
+.sound-toggle.is-on { color: var(--ink); }
+
+/* ── the table ──────────────────────────────────────────────────────────── */
+
+.table {
+  position: relative;
+  flex: 1;
+  /* The table gives up height first: on a short screen a 200px floor pushed your cards
+     under the status line, out of reach (Translator-app#733). */
+  min-height: 96px;
+  border-radius: 4px;
+  background: var(--table);
+  /* The white edge lines. */
+  box-shadow: inset 0 0 0 3px var(--table-line);
+}
+
+.table-centerline {
+  position: absolute;
+  left: 50%;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  transform: translateX(-50%);
+  background: rgba(255, 255, 255, 0.55);
+}
+
+/* Seen from above: a strip of mesh with a white tape on top, posts sticking out past the sides. */
+.net {
+  position: absolute;
+  left: -10px;
+  right: -10px;
+  top: 50%;
+  height: 12px;
+  transform: translateY(-50%);
+  border-top: 3px solid #fff;
+  background:
+    repeating-linear-gradient(90deg, rgba(29, 39, 51, 0.45) 0 1px, transparent 1px 5px),
+    repeating-linear-gradient(0deg, rgba(29, 39, 51, 0.45) 0 1px, transparent 1px 4px),
+    rgba(29, 39, 51, 0.18);
+  box-shadow: 0 3px 4px rgba(0, 0, 0, 0.15);
+  z-index: 1;
+}
+
+.net::before,
+.net::after {
+  content: '';
+  position: absolute;
+  top: -5px;
+  width: 6px;
+  height: 18px;
+  border-radius: 2px;
+  background: var(--net);
+}
+.net::before { left: 0; }
+.net::after { right: 0; }
+
+/* ── ball ───────────────────────────────────────────────────────────────── */
+
+.ball {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  max-width: 78%;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--ball);
+  color: var(--ball-ink);
+  font-weight: 700;
+  font-size: clamp(16px, 4.4vw, 20px);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* Its shadow on the table. */
+  box-shadow: 0 4px 8px rgba(10, 30, 60, 0.3);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ball.is-plain {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+}
+
+.ball.is-outgoing { font-weight: 600; }
+
+/* ── countdown + your note ──────────────────────────────────────────────── */
+
+.ready {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 2px;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(10, 30, 60, 0.35);
+  z-index: 3;
+}
+
+.ready-label { font-size: 14px; font-weight: 600; }
+.ready-count { font-size: 52px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+
+.result-chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  column-gap: 12px;
+  max-width: 100%;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.chip-head { font-weight: 700; color: var(--bad); }
+.chip-line { overflow-wrap: anywhere; }
+.result-chip.is-hit strong { color: var(--good); }
+.chip-line.is-wrong s { color: var(--bad); text-decoration-thickness: 2px; }
+.chip-meaning { color: var(--muted); }
+
+/* ── cards (paddles) ────────────────────────────────────────────────────── */
+
+.paddle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.word-card {
+  position: relative;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 3px;
+  min-height: 76px;
+  padding: 10px 10px 12px;
+  border: 1px solid var(--line);
+  /* Red rubber along the edge, like a paddle seen side-on. */
+  border-bottom: 4px solid var(--rubber-red);
+  border-radius: 8px;
+  background: var(--panel);
+  text-align: center;
+  transition: transform 120ms ease, border-color 120ms ease;
+  animation: card-in 140ms ease-out;
+}
+
+/* A fresh pair is dealt after every ball: a short fade marks the change. */
+@keyframes card-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.card-word {
+  font-size: clamp(18px, 5vw, 22px);
+  font-weight: 700;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+/* Transliteration is a hint: it keeps its line (so the card never resizes) but only shows while
+   you point at the card, or focus it from the keyboard. */
+.card-translit {
+  font-size: 12px;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.word-card:hover .card-translit,
+.word-card:focus-visible .card-translit { opacity: 1; }
+
+/* The 1 / 2 key hints, only where there is a keyboard and a pointer to go with it. */
+.card-key {
+  position: absolute;
+  top: 5px;
+  left: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  opacity: 0;
+}
+
+button.word-card { cursor: default; }
+button.word-card:disabled { color: var(--ink); }
+.word-card.is-actionable { cursor: pointer; }
+
+@media (hover: hover) {
+  .word-card.is-actionable .card-key { opacity: 1; }
+  .word-card.is-actionable:hover {
+    transform: translateY(-2px);
+    border-color: var(--ink);
+    border-bottom-color: var(--rubber-red);
+  }
+}
+
+.word-card:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* The swung card is out on the table (see .swing); its slot stays empty until the new pair. */
+.word-card.is-swung { visibility: hidden; }
+
+/* Their cards: black rubber, face down. */
+.word-card.is-back {
+  min-height: 52px;
+  border: 0;
+  border-top: 4px solid #0b0c0e;
+  background-color: var(--rubber-black);
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1.6px);
+  background-size: 6px 6px;
+  /* They are never dealt visibly. */
+  animation: none;
+}
+
+/* ── swings ─────────────────────────────────────────────────────────────── */
+
+.fx-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.swing {
+  position: fixed;
+  margin: 0;
+  animation: none;
+}
+
+/* ── status ─────────────────────────────────────────────────────────────── */
+
+/* Fixed height: a two-line note must not resize the table under a flying ball. */
+.status {
+  height: 52px;
+  overflow: hidden;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+  padding: 0 8px;
+}
+
+.status.is-error { color: var(--bad); }
+
+/* ── game over ──────────────────────────────────────────────────────────── */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  /* A fixed row: an auto one grows with the card, so its max-height never applies. */
+  grid-template-rows: minmax(0, 1fr);
+  padding: 16px;
+  background: rgba(15, 20, 26, 0.5);
+  z-index: 30;
+}
+
+.overlay-card {
+  width: min(100%, 440px);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
+}
+
+.overlay-title {
+  font-size: 24px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.overlay-scores {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+}
+
+.overlay-name {
+  max-width: 34%;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.overlay-text { margin: 0; text-align: center; color: var(--muted); font-size: 14px; }
+
+.review {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  min-height: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.review-row {
+  display: grid;
+  grid-template-columns: 16px 1fr 1fr 28px;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 4px 6px 4px 10px;
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 15px;
+}
+
+.review-mark { font-weight: 700; }
+.review-row.is-hit .review-mark { color: var(--good); }
+.review-row:not(.is-hit) .review-mark { color: var(--bad); }
+.review-word { font-weight: 600; overflow-wrap: anywhere; }
+.review-prompt { color: var(--muted); overflow-wrap: anywhere; }
+
+.review-sound {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.review-sound:hover { color: var(--ink); background: var(--panel); }
+
+.overlay-actions { display: flex; gap: 10px; justify-content: center; }
+
+.btn {
+  padding: 10px 20px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-primary { background: var(--rubber-red); color: #fff; }
+.btn-primary:hover { filter: brightness(1.06); }
+.btn-ghost { background: transparent; border-color: var(--line); }
+.btn-ghost:hover { border-color: var(--ink); }
+
+@media (max-height: 560px) {
+  .game { padding: 8px 12px 4px; gap: 6px; }
+  .arena { gap: 6px; }
+  .status { height: 40px; }
+  .word-card { min-height: 60px; padding: 8px; }
+  .word-card.is-back { min-height: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .word-card { animation: none; transition: none; }
+}
