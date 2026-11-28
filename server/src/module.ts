@@ -25,6 +25,14 @@ import { pick, shuffled } from './random';
 const HAND_SIZE = 2;
 /** Fewest distinct concepts a match needs, pooled from both decks. */
 const MIN_CONCEPTS = 6;
+/** Every word of both decks is translated before the first serve. The platform works through a
+ *  request one word at a time, so a deck goes out in batches, several at once — a player with
+ *  few cards of their own (a guest, typically) otherwise waited on the other's whole collection
+ *  in one long request. */
+const TRANSLATE_BATCH = 20;
+const TRANSLATE_PARALLEL = 5;
+/** Longest the first serve waits on translation; words not translated by then are left out. */
+const TRANSLATE_TIMEOUT_MS = 30_000;
 /** Countdown before the very first serve, so both players are looking at the table. */
 const READY_MS = 2_500;
 /** After a miss: long enough to see the right answer, short enough to keep the rally going. */
@@ -221,30 +229,41 @@ function resolveBaseLanguages(ctx: MatchContext, players: string[]): Record<stri
   return resolved;
 }
 
+/** A pooled concept and the players whose own deck holds it. */
+interface Pooled {
+  concept: Concept;
+  owners: Set<string>;
+}
+
 /** Pool both players' cards into concepts keyed by normalized English, merging every language
  *  either deck already carries (first word per language wins). */
 function poolConcepts(
   ctx: MatchContext,
   players: string[],
   studyLanguages: Record<string, string>,
-): Concept[] {
-  const byEnglish = new Map<string, Concept>();
+): Pooled[] {
+  const byEnglish = new Map<string, Pooled>();
   for (const userId of players) {
     for (const card of ctx.cards[userId] ?? []) {
       if (!card.english) continue;
       const key = normalize(card.english);
-      let concept = byEnglish.get(key);
-      if (!concept) {
-        concept = {
-          id: `w${byEnglish.size + 1}`,
-          english: card.english,
-          partOfSpeech: card.partOfSpeech ?? 'noun',
-          wordByLang: {},
-          promptByLang: {},
-          cardIdByPlayer: {},
+      let pooled = byEnglish.get(key);
+      if (!pooled) {
+        pooled = {
+          concept: {
+            id: `w${byEnglish.size + 1}`,
+            english: card.english,
+            partOfSpeech: card.partOfSpeech ?? 'noun',
+            wordByLang: {},
+            promptByLang: {},
+            cardIdByPlayer: {},
+          },
+          owners: new Set(),
         };
-        byEnglish.set(key, concept);
+        byEnglish.set(key, pooled);
       }
+      pooled.owners.add(userId);
+      const concept = pooled.concept;
       if (card.prompt && card.promptLanguage && card.promptLanguage !== 'en') {
         concept.promptByLang[card.promptLanguage] ??= card.prompt;
       }
@@ -262,50 +281,127 @@ function poolConcepts(
   return [...byEnglish.values()];
 }
 
-/** Fill every (concept, language) gap with one `ctx.translate` call, then keep only concepts
- *  every player can see in their own study language. */
+/** `promise`, or a rejection once `ms` has passed; the work itself is left to finish unheard. */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** The concepts, taken in turn from each player's own deck — so if translation runs out of time,
+ *  a player with a few cards still has their own words among those that made it. */
+function interleaveByOwner(pooled: Pooled[], players: string[]): Concept[] {
+  const lists = players.map((id) => shuffled(pooled.filter((p) => p.owners.has(id))));
+  const order = new Set<Concept>();
+  while (lists.some((list) => list.length > 0)) {
+    for (const list of lists) {
+      let next = list.shift();
+      while (next && order.has(next.concept)) next = list.shift();
+      if (next) order.add(next.concept);
+    }
+  }
+  return [...order];
+}
+
+/** The match's languages: each player's study language, and each non-English reading language. */
+interface Languages {
+  study: string[];
+  base: string[];
+}
+
+/** What a concept still lacks: a word in some player's study language, or its meaning in some
+ *  player's (non-English) reading language. */
+function gapsOf(concept: Concept, langs: Languages): string[] {
+  return [
+    ...langs.study.filter((lang) => !concept.wordByLang[lang]?.word),
+    ...langs.base.filter((lang) => !concept.promptByLang[lang]),
+  ];
+}
+
+/** Fill in what one `translate` answer gives for these concepts. */
+function fillGaps(
+  concepts: Concept[],
+  langs: Languages,
+  translated: Record<string, Partial<Record<string, CardTranslation | null>>>,
+): void {
+  for (const concept of concepts) {
+    const row = translated[concept.english];
+    if (!row) continue;
+    for (const lang of langs.study) {
+      const translation = row[lang];
+      if (!concept.wordByLang[lang]?.word && translation?.word) concept.wordByLang[lang] = translation;
+    }
+    for (const lang of langs.base) {
+      const word = row[lang]?.word;
+      if (word && !concept.promptByLang[lang]) concept.promptByLang[lang] = word;
+    }
+  }
+}
+
+/** Translate every gap of `concepts`, TRANSLATE_BATCH words per request and TRANSLATE_PARALLEL
+ *  requests at a time, for at most TRANSLATE_TIMEOUT_MS. Returns false if a request failed or
+ *  time ran out; whatever it could not fill stays empty. */
+async function translateGaps(
+  translate: NonNullable<MatchContext['translate']>,
+  concepts: Concept[],
+  langs: Languages,
+): Promise<boolean> {
+  const batches: Concept[][] = [];
+  for (let i = 0; i < concepts.length; i += TRANSLATE_BATCH) batches.push(concepts.slice(i, i + TRANSLATE_BATCH));
+
+  let next = 0;
+  let open = true;
+  let complete = true;
+  const worker = async () => {
+    while (open && next < batches.length) {
+      const batch = batches[next++]!;
+      const words = [...new Set(batch.map((concept) => concept.english))];
+      const gapLangs = [...new Set(batch.flatMap((concept) => gapsOf(concept, langs)))];
+      try {
+        const translated = await translate(words, gapLangs);
+        // Past the deadline the match is already being set up without these.
+        if (open) fillGaps(batch, langs, translated);
+      } catch {
+        complete = false;
+      }
+    }
+  };
+  const workers = Array.from({ length: Math.min(TRANSLATE_PARALLEL, batches.length) }, worker);
+  try {
+    await withTimeout(Promise.all(workers), TRANSLATE_TIMEOUT_MS);
+  } catch {
+    complete = false;
+  }
+  open = false;
+  return complete;
+}
+
+/** The match's concepts: both decks pooled, every gap translated, and only the concepts every
+ *  player can see fully in their own languages kept — a word the platform can't render for
+ *  someone is left out rather than shown in English. `translationFailed` says translation was
+ *  needed but a request failed or timed out. */
 async function buildConcepts(
   ctx: MatchContext,
   players: string[],
   studyLanguages: Record<string, string>,
   baseLanguages: Record<string, string>,
-): Promise<Concept[]> {
-  const concepts = poolConcepts(ctx, players, studyLanguages);
-  const langs = [...new Set(Object.values(studyLanguages))];
-  const baseLangs = [...new Set(Object.values(baseLanguages).filter((l) => l !== 'en'))];
+): Promise<{ concepts: Concept[]; translationFailed: boolean }> {
+  const pooled = poolConcepts(ctx, players, studyLanguages);
+  const langs: Languages = {
+    study: [...new Set(Object.values(studyLanguages))],
+    base: [...new Set(Object.values(baseLanguages).filter((l) => l !== 'en'))],
+  };
 
-  const words = new Set<string>();
-  const gapLangs = new Set<string>();
-  for (const concept of concepts) {
-    for (const lang of langs) {
-      if (!concept.wordByLang[lang]?.word) { words.add(concept.english); gapLangs.add(lang); }
-    }
-    for (const lang of baseLangs) {
-      if (!concept.promptByLang[lang]) { words.add(concept.english); gapLangs.add(lang); }
-    }
-  }
-  if (words.size > 0 && ctx.translate) {
-    try {
-      const translated = await ctx.translate([...words], [...gapLangs]);
-      for (const concept of concepts) {
-        const row = translated[concept.english];
-        if (!row) continue;
-        for (const lang of langs) {
-          const translation = row[lang];
-          if (!concept.wordByLang[lang]?.word && translation?.word) concept.wordByLang[lang] = translation;
-        }
-        // A meaning the platform cannot give in a player's language stays English for them.
-        for (const lang of baseLangs) {
-          const word = row[lang]?.word;
-          if (word && !concept.promptByLang[lang]) concept.promptByLang[lang] = word;
-        }
-      }
-    } catch {
-      // Best-effort: unfilled concepts are dropped below.
-    }
+  const missing = interleaveByOwner(pooled.filter((p) => gapsOf(p.concept, langs).length > 0), players);
+  let translationFailed = false;
+  if (missing.length > 0 && ctx.translate) {
+    translationFailed = !(await translateGaps(ctx.translate, missing, langs));
   }
 
-  return concepts.filter((c) => langs.every((lang) => c.wordByLang[lang]?.word));
+  const concepts = pooled.map((p) => p.concept).filter((concept) => gapsOf(concept, langs).length === 0);
+  return { concepts, translationFailed };
 }
 
 function wordFor(concept: Concept, lang: string): CardTranslation | undefined {
@@ -576,11 +672,15 @@ export const wordPongModule: GameModule<PongState, PongAction> = {
       absentSince: {},
     };
 
-    const concepts = Object.values(studyLanguages).every(Boolean)
+    const { concepts, translationFailed } = Object.values(studyLanguages).every(Boolean)
       ? await buildConcepts(ctx, players, studyLanguages, baseLanguages)
-      : [];
+      : { concepts: [], translationFailed: false };
     if (players.length < 2 || concepts.length < MIN_CONCEPTS) {
-      state.message = `Need at least ${MIN_CONCEPTS} words playable in every player's language.`;
+      state.message = translationFailed
+        ? "Couldn't translate enough words for both players. Try again in a moment."
+        : `Not enough words to play: a match needs at least ${MIN_CONCEPTS} between you that can be ` +
+          `shown in both players' languages, and there ${concepts.length === 1 ? 'is' : 'are'} only ` +
+          `${concepts.length}. Save a few more words in the Translator, then try again.`;
       return state;
     }
     for (const concept of concepts) state.concepts[concept.id] = concept;

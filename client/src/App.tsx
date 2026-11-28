@@ -33,11 +33,16 @@ export default function App() {
   return <Game handoff={handoff} session={session} bridge={bridge} />;
 }
 
-export function Splash({ subtitle }: { subtitle: string }) {
+export function Splash({ subtitle, onExit }: { subtitle: string; onExit?: () => void }) {
   return (
     <div className="splash">
       <h1 className="logo"><span className="logo-ball" aria-hidden="true" />Word Pong</h1>
       <p className="splash-subtitle">{subtitle}</p>
+      {onExit && (
+        <div className="splash-actions">
+          <button type="button" className="btn btn-ghost" onClick={onExit}>Exit</button>
+        </div>
+      )}
     </div>
   );
 }

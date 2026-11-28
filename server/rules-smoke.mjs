@@ -1,6 +1,7 @@
 // Rules test for the Word Pong GameModule: drives matches directly, no sockets.
 // Run with `npm test` (builds first).
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import { wordPongModule as game, travel } from './dist/module.js';
 
 const deck = (lang, count, offset = 0) =>
@@ -269,11 +270,123 @@ function playOut(s, answer) {
   }
 }
 
-// ── too few words: the match is cancelled up front ──
+/** A platform stand-in that knows every word, records each request, and answers on a later turn
+ *  of the event loop so parallel requests overlap. `skip(word, lang)` makes it miss one. */
+function platform({ skip = () => false } = {}) {
+  const calls = [];
+  let inFlight = 0;
+  const stats = { calls, maxInFlight: 0 };
+  stats.translate = async (words, langs) => {
+    calls.push(words);
+    stats.maxInFlight = Math.max(stats.maxInFlight, ++inFlight);
+    await new Promise((resolve) => setImmediate(resolve));
+    inFlight -= 1;
+    const out = {};
+    for (const w of words) {
+      out[w] = {};
+      for (const l of langs) if (!skip(w, l)) out[w][l] = { word: `${l}:${w}` };
+    }
+    return out;
+  };
+  return stats;
+}
+const own = (words) => words.filter((w) => Number(w.slice('word'.length)) >= 1000);
+
+// ── a player with no words of their own plays on the other's, every one translated ──
+{
+  // Ann has a big Greek collection; Ben, a guest, has nothing saved and studies Russian.
+  const p = platform();
+  const s = await fresh({ players: roster('el', 'ru'), cards: { u1: deck('el', 300), u2: [] }, translate: p.translate });
+  assert.equal(s.phase, 'PLAYING');
+  assert.equal(Object.keys(s.concepts).length, 300, 'every word of both decks is in the match');
+  const asked = p.calls.flat();
+  assert.equal(asked.length, 300);
+  assert.equal(new Set(asked).size, 300, 'each word is asked for once');
+  // In batches, several at a time, instead of one long request.
+  assert(p.calls.every((words) => words.length <= 20), 'batches of at most 20 words');
+  assert.equal(p.maxInFlight, 5);
+  const benCards = game.viewFor(s, 'u2').hand.map((c) => c.word);
+  assert(benCards.every((w) => w.startsWith('ru:')), benCards.join());
+
+  // With words of his own, Ben's go out early, alongside Ann's, in case time runs short.
+  const q = platform();
+  await fresh({ players: roster('el', 'ru'), cards: { u1: deck('el', 300), u2: deck('ru', 20, 1000) }, translate: q.translate });
+  assert.equal(own(q.calls[0]).length, 10);
+
+  // Decks that already share their words in every language need no translation at all.
+  const r = platform();
+  const u = await fresh({ cards: { u1: deck('ru', 40), u2: deck('ru', 40) }, translate: r.translate });
+  assert.equal(u.phase, 'PLAYING');
+  assert.equal(r.calls.length, 0);
+  assert.equal(Object.keys(u.concepts).length, 40);
+}
+
+// ── a word the platform can't render for a player is left out, not shown in English ──
+{
+  // Ben studies Greek and reads in German. The platform has no German for word0 and no Greek
+  // for word1.
+  const p = platform({ skip: (w, l) => (w === 'word0' && l === 'de') || (w === 'word1' && l === 'el') });
+  const s = await fresh({
+    players: [
+      { userId: 'u1', name: 'Ann', seat: 0, language: 'ru' },
+      { userId: 'u2', name: 'Ben', seat: 1, language: 'el', baseLanguage: 'de' },
+    ],
+    cards: { u1: deck('ru', 8), u2: [] },
+    translate: p.translate,
+  });
+  assert.equal(s.phase, 'PLAYING');
+  const words = Object.values(s.concepts).map((c) => c.english).sort();
+  assert.deepEqual(words, ['word2', 'word3', 'word4', 'word5', 'word6', 'word7']);
+}
+
+// ── translation that never answers: the match is called off instead of waiting forever ──
+{
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const pending = fresh({
+      players: roster('el', 'ru'),
+      cards: { u1: deck('el', 300), u2: [] },
+      translate: () => new Promise(() => {}),
+    });
+    mock.timers.tick(30_000);
+    const s = await pending;
+    assert.equal(s.phase, 'GAME_OVER');
+    assert.equal(game.isOver(s).outcome, 'cancelled');
+    assert.match(s.message, /Couldn't translate/);
+  } finally {
+    mock.timers.reset();
+  }
+}
+
+// ── translation that runs out of time halfway: the words that made it are played ──
+{
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let calls = 0;
+    const translate = async (words, langs) => {
+      calls += 1;
+      if (calls > 3) return new Promise(() => {}); // the platform stalls after three batches
+      const out = {};
+      for (const w of words) out[w] = Object.fromEntries(langs.map((l) => [l, { word: `${l}:${w}` }]));
+      return out;
+    };
+    const pending = fresh({ players: roster('el', 'ru'), cards: { u1: deck('el', 300), u2: [] }, translate });
+    await new Promise((resolve) => setImmediate(resolve)); // let the answered batches land
+    mock.timers.tick(30_000);
+    const s = await pending;
+    assert.equal(s.phase, 'PLAYING');
+    assert.equal(Object.keys(s.concepts).length, 60);
+  } finally {
+    mock.timers.reset();
+  }
+}
+
+// ── too few words between both decks: the match is refused with a plain reason ──
 {
   const s = await fresh({ cards: { u1: deck('ru', 3), u2: deck('ru', 2) } });
   assert.equal(s.phase, 'GAME_OVER');
   assert.equal(game.isOver(s).outcome, 'cancelled');
+  assert.match(s.message, /^Not enough words to play: .* at least 6 .* only 3\. Save a few more words/);
 }
 
 // ── a player who stays away past the grace period forfeits ──

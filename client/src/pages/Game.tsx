@@ -53,6 +53,9 @@ const CONTACT_MS = 200;
 const AFTERMATH_MS = 650;
 /** How long your "hit / wrong" note stays up. */
 const CHIP_MS = 2_000;
+/** After this long without a first state, the start screen stops just saying "waiting": the
+ *  opponent may never have made it into the match, so offer a way out. */
+const SLOW_START_MS = 10_000;
 const SOUND_PREF_KEY = 'word-pong:sound';
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
@@ -116,6 +119,7 @@ export default function Game({ handoff, session, bridge }: Props) {
   const [swungCardId, setSwungCardId] = useState<string | null>(null);
   const [swings, setSwings] = useState<Swing[]>([]);
   const [chip, setChip] = useState<ResultView | null>(null);
+  const [slowStart, setSlowStart] = useState(false);
   // Pronunciation is opt-in: silent until the player turns it on (remembered per browser).
   const [soundOn, setSoundOn] = useState(readSoundPref);
   const soundOnRef = useRef(soundOn);
@@ -169,6 +173,13 @@ export default function Game({ handoff, session, bridge }: Props) {
     connRef.current = conn;
     return () => { conn.disconnect(); connRef.current = null; };
   }, [handoff]);
+
+  const started = state !== null;
+  useEffect(() => {
+    if (started) return;
+    const timer = window.setTimeout(() => setSlowStart(true), SLOW_START_MS);
+    return () => window.clearTimeout(timer);
+  }, [started, handoff]);
 
   const toggleSound = useCallback(() => {
     setSoundOn((on) => {
@@ -274,7 +285,15 @@ export default function Game({ handoff, session, bridge }: Props) {
   }, [canSwing, state, swing]);
 
   if (!state) {
-    return <Splash subtitle={connError ?? 'Waiting for your opponent…'} />;
+    const waiting = slowStart
+      ? 'Still setting up the match. If it doesn’t start soon, exit and try again.'
+      : 'Waiting for your opponent…';
+    return (
+      <Splash
+        subtitle={connError ?? waiting}
+        {...(connError || slowStart ? { onExit: () => bridge.close() } : {})}
+      />
+    );
   }
 
   const me = state.players.find((p) => p.id === state.you);
