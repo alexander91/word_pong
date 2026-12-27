@@ -7,6 +7,7 @@ import type { BallView, GameState, HandCard, HistoryRow, PlayerView, ResultView 
 import { WordAudio } from '../audio/cardAudio';
 import { Splash } from '../App';
 import Potato from '../Potato';
+import { syllables } from '../wholeWords';
 
 interface Props {
   handoff: MatchHandoff;
@@ -345,7 +346,7 @@ export default function Game({ handoff, session, bridge }: Props) {
               aria-label={`Hit with ${card.word}`}
             >
               <span className="card-key">{index + 1}</span>
-              <span className="card-word">{card.word}</span>
+              <span className="card-word">{syllables(card.word)}</span>
               {card.transliteration && <span className="card-translit">{card.transliteration}</span>}
             </button>
           ))}
@@ -516,7 +517,7 @@ function SwingGhost({ swing, onDone }: { swing: Swing; onDone: (key: string) => 
         transformOrigin: side === 'me' ? 'center top' : 'center bottom',
       }}
     >
-      {swing.word && <span className="card-word">{swing.word}</span>}
+      {swing.word && <span className="card-word">{syllables(swing.word)}</span>}
     </div>
   );
 }
@@ -585,8 +586,8 @@ function GameOver({ state, onPlay, onRematch, onExit }: {
                   <span className="review-mark" aria-label={row.outcome === 'hit' ? 'returned' : 'missed'}>
                     {row.outcome === 'hit' ? '✓' : '✗'}
                   </span>
-                  <span className="review-word">{row.word}</span>
-                  <span className="review-prompt">{row.prompt}</span>
+                  <span className="review-word">{syllables(row.word)}</span>
+                  <span className="review-prompt">{syllables(row.prompt)}</span>
                   {row.audio && (
                     <button type="button" className="review-sound" onClick={() => onPlay(row)} aria-label={`Play ${row.word}`}>
                       <SpeakerIcon on />
