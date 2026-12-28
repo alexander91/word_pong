@@ -80,7 +80,8 @@ function fit(el: HTMLElement): boolean {
   }
   style.hyphens = 'manual';
   // One line more than there are words, or a long word becomes a column of syllables.
-  const lines = text.trim().split(/\s+/).length + 1;
+  // A reading under the word is an element of its own and may break once too.
+  const lines = text.trim().split(/\s+/).length + 1 + el.childElementCount;
   const short = () => {
     const computed = getComputedStyle(el);
     const line = Number.parseFloat(computed.lineHeight) || Number.parseFloat(computed.fontSize) * 1.2;
