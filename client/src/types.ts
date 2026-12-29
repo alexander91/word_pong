@@ -65,6 +65,7 @@ export interface HistoryRow {
   receiverId: string;
   outcome: Outcome;
   word: string;
+  transliteration?: string;
   prompt: string;
   audio?: AudioRef;
 }

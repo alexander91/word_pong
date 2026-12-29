@@ -795,6 +795,7 @@ export const wordPongModule: GameModule<PongState, PongAction> = {
             receiverId: record.receiverId,
             outcome: record.outcome,
             word: card?.word ?? '',
+            ...(card?.transliteration ? { transliteration: card.transliteration } : {}),
             prompt: card?.prompt ?? '',
             ...(card?.audio ? { audio: card.audio } : {}),
           };

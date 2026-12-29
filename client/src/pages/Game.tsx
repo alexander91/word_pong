@@ -471,15 +471,19 @@ function ResultChip({ result }: { result: ResultView }) {
     <div className={`result-chip is-${outcome}`} role="status">
       {outcome === 'wrong' && picked && (
         <span className="chip-line is-wrong">
-          <s>{picked.word}</s> <span className="chip-meaning">{picked.prompt}</span>
+          <s>{picked.word}</s> <ChipReading card={picked} /><span className="chip-meaning">{picked.prompt}</span>
         </span>
       )}
       {outcome === 'missed' && <span className="chip-head">Too late</span>}
       <span className="chip-line">
-        <strong>{target.word}</strong> <span className="chip-meaning">{target.prompt}</span>
+        <strong>{target.word}</strong> <ChipReading card={target} /><span className="chip-meaning">{target.prompt}</span>
       </span>
     </div>
   );
+}
+
+function ChipReading({ card }: { card: HandCard }) {
+  return card.transliteration ? <><span className="chip-reading">{card.transliteration}</span>{' '}</> : null;
 }
 
 /** A card flying out to meet the ball and falling back. Its facing edge travels to `to`. */
@@ -586,7 +590,10 @@ function GameOver({ state, onPlay, onRematch, onExit }: {
                   <span className="review-mark" aria-label={row.outcome === 'hit' ? 'returned' : 'missed'}>
                     {row.outcome === 'hit' ? '✓' : '✗'}
                   </span>
-                  <span className="review-word">{syllables(row.word)}</span>
+                  <span className="review-word">
+                    {syllables(row.word)}
+                    {row.transliteration && <>{' '}<small className="review-reading">{syllables(row.transliteration)}</small></>}
+                  </span>
                   <span className="review-prompt">{syllables(row.prompt)}</span>
                   {row.audio && (
                     <button type="button" className="review-sound" onClick={() => onPlay(row)} aria-label={`Play ${row.word}`}>

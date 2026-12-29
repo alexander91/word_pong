@@ -9,7 +9,7 @@ const deck = (lang, count, offset = 0) =>
     id: `${lang}-card-${i + offset}`,
     english: `word${i + offset}`,
     partOfSpeech: 'noun',
-    translations: { [lang]: { word: `${lang}${i + offset}` } },
+    translations: { [lang]: { word: `${lang}${i + offset}`, transliteration: `read-${lang}${i + offset}` } },
   }));
 
 const roster = (a = 'ru', b = 'ru') => [
@@ -154,6 +154,7 @@ function playOut(s, answer) {
   const review = game.viewFor(s, 'u1').history.filter((row) => row.receiverId === 'u1');
   assert.equal(review.length, 3);
   assert(review.every((row) => row.word && row.prompt && row.outcome === 'wrong'));
+  assert(review.every((row) => row.transliteration === `read-${row.word}`));
 }
 
 // ── an unknown points setting falls back to 5 ──

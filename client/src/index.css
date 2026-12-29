@@ -301,10 +301,12 @@ button { font: inherit; color: inherit; }
 }
 
 .chip-head { font-weight: 700; color: var(--bad); }
-.chip-line { overflow-wrap: anywhere; }
+/* Three lines fit the fixed height of .status: two long words with their readings. */
+.chip-line { overflow-wrap: anywhere; line-height: 1.2; }
 .result-chip.is-hit strong { color: var(--good); }
 .chip-line.is-wrong s { color: var(--bad); text-decoration-thickness: 2px; }
 .chip-meaning { color: var(--muted); }
+.chip-reading { color: var(--muted); font-size: 12px; font-style: italic; }
 
 /* ── cards (paddles) ────────────────────────────────────────────────────── */
 
@@ -346,7 +348,8 @@ button { font: inherit; color: inherit; }
 }
 
 /* Transliteration is a hint: it keeps its line (so the card never resizes) but only shows while
-   you point at the card, or focus it from the keyboard. */
+   you point at the card, or focus it from the keyboard. A touch screen has nothing to point
+   with, so there it is always shown. */
 .card-translit {
   font-size: 12px;
   color: var(--muted);
@@ -356,6 +359,10 @@ button { font: inherit; color: inherit; }
 
 .word-card:hover .card-translit,
 .word-card:focus-visible .card-translit { opacity: 1; }
+
+@media (hover: none) {
+  .card-translit { opacity: 1; }
+}
 
 /* The 1 / 2 key hints, only where there is a keyboard and a pointer to go with it. */
 .card-key {
@@ -487,6 +494,8 @@ button.word-card:disabled { color: var(--ink); }
   overflow-y: auto;
   min-height: 0;
   display: grid;
+  /* A long list scrolls: without this its rows get lower and cut the reading. */
+  grid-auto-rows: max-content;
   gap: 4px;
 }
 
@@ -506,6 +515,13 @@ button.word-card:disabled { color: var(--ink); }
 .review-row.is-hit .review-mark { color: var(--good); }
 .review-row:not(.is-hit) .review-mark { color: var(--bad); }
 .review-word { font-weight: 600; overflow-wrap: anywhere; }
+.review-reading {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+  font-weight: 400;
+}
 .review-prompt { color: var(--muted); overflow-wrap: anywhere; }
 
 .review-sound {
